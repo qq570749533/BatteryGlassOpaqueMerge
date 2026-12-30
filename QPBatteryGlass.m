@@ -21,6 +21,7 @@
 #import <objc/runtime.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdlib.h>
+#import "BatteryGlassShared.h"
 
 #pragma mark - 外观参数（v0.0.3 基线）
 
@@ -43,43 +44,6 @@ static const char kStrippedVVEKey;  // NSValue(被 Strip 的 VVE 指针)，身�
 
 #pragma mark - 偏好 / 窗口
 
-// 偏好值短时缓存：setText/布局这类高频回调不会每帧重读 CFPreferences；
-// 开关切换后最多 0.5s 生效。
-static BOOL gEffectsCached = NO;
-static CFAbsoluteTime gEffectsAt = 0;
-static BOOL EffectsOn(void) {
-    @try {
-        CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-        if (now - gEffectsAt < 0.5) return gEffectsCached;
-        CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR("quickActionEffects"),
-                                                         CFSTR("com.mtac.vitreux"));
-        gEffectsCached = NO;
-        if (v && CFGetTypeID(v) == CFBooleanGetTypeID()) {
-            gEffectsCached = CFBooleanGetValue((CFBooleanRef)v);
-        }
-        if (v) CFRelease(v);
-        gEffectsAt = now;
-        return gEffectsCached;
-    } @catch (id e) { return NO; }
-}
-
-static NSArray<UIWindow *> *AllWindows(void) {
-    NSMutableArray *a = [NSMutableArray array];
-    NSMutableSet *seen = [NSMutableSet set];
-    @try {
-        for (id scene in [UIApplication sharedApplication].connectedScenes) {
-            if ([scene respondsToSelector:@selector(windows)]) {
-                for (UIWindow *w in [scene performSelector:@selector(windows)]) {
-                    if (w && ![seen containsObject:w]) { [seen addObject:w]; [a addObject:w]; }
-                }
-            }
-        }
-        for (UIWindow *w in [UIApplication sharedApplication].windows) {
-            if (w && ![seen containsObject:w]) { [seen addObject:w]; [a addObject:w]; }
-        }
-    } @catch (id e) {}
-    return a;
-}
 
 #pragma mark - 视图定位
 
@@ -143,7 +107,8 @@ static void StripNativeEffect(UIVisualEffectView *vve, UIView *capsule) {
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         vve.effect = nil;
         vve.backgroundColor = [UIColor clearColor];
-        Class contentCls = objc_getClass("_UIVisualEffectContentView");
+        static Class contentCls = Nil;
+        if (!contentCls) contentCls = objc_getClass("_UIVisualEffectContentView");
         NSMutableDictionary *alphas = [NSMutableDictionary dictionary];
         for (UIView *s in vve.subviews) {
             if (contentCls && [s class] == contentCls) continue;
@@ -168,7 +133,9 @@ static void StripNativeEffect(UIVisualEffectView *vve, UIView *capsule) {
 @implementation QPGlassView
 
 + (Class)layerClass {
-    return NSClassFromString(@"CABackdropLayer") ?: [CALayer class];
+    static Class backdropCls = Nil;
+    if (!backdropCls) backdropCls = NSClassFromString(@"CABackdropLayer") ?: [CALayer class];
+    return backdropCls;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -198,7 +165,8 @@ static void StripNativeEffect(UIVisualEffectView *vve, UIView *capsule) {
 
 - (void)attachGaussian {
     @try {
-        Class filterCls = NSClassFromString(@"CAFilter");
+        static Class filterCls = Nil;
+        if (!filterCls) filterCls = NSClassFromString(@"CAFilter");
         if (!filterCls) return;
         id blur = nil;
         if ([filterCls respondsToSelector:@selector(filterWithType:)])
@@ -248,12 +216,14 @@ static void StripNativeEffect(UIVisualEffectView *vve, UIView *capsule) {
     @try {
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
-        for (CALayer *g in @[_specular, _specularBoost]) g.frame = self.bounds;
-        for (CALayer *m in @[_specularMask, _boostMask]) {
-            m.frame = self.bounds;
-            m.cornerRadius = self.layer.cornerRadius;
-            m.borderWidth = kBorderWidth;
-        }
+        _specular.frame = self.bounds;
+        _specularBoost.frame = self.bounds;
+        _specularMask.frame = self.bounds;
+        _specularMask.cornerRadius = self.layer.cornerRadius;
+        _specularMask.borderWidth = kBorderWidth;
+        _boostMask.frame = self.bounds;
+        _boostMask.cornerRadius = self.layer.cornerRadius;
+        _boostMask.borderWidth = kBorderWidth;
         [CATransaction commit];
     } @catch (id e) {}
 }
@@ -297,7 +267,9 @@ static void AttachGlass(UIView *capsule) {
         UIView *tint = [[UIView alloc] initWithFrame:frame];
         tint.autoresizingMask = UIViewAutoresizingFlexibleWidth |
                                 UIViewAutoresizingFlexibleHeight;
-        tint.backgroundColor = [UIColor colorWithWhite:1.0 alpha:kTintAlpha];
+        static UIColor *tintColor = nil;
+        if (!tintColor) tintColor = [[UIColor colorWithWhite:1.0 alpha:kTintAlpha] retain];
+        tint.backgroundColor = tintColor;
         tint.layer.cornerRadius = kCapsuleRadius;
         tint.clipsToBounds = YES;
 
@@ -359,9 +331,9 @@ static void DetachGlass(UIView *capsule) {
 
 // 按当前偏好双向 reconcile：开 → 挂载；关 → 反挂载。
 static void ReconcileCapsules(void) {
-    BOOL on = EffectsOn();
+    BOOL on = BGOEffectsOn();
     @try {
-        for (UIWindow *w in AllWindows()) {
+        for (UIWindow *w in BGOAllWindows()) {
             if (!w) continue;
             int budget = 2000;
             UIView *capsule = FindCapsule(w, &budget);
@@ -376,7 +348,7 @@ static void ReconcileCapsules(void) {
 static void PrefsChangedDarwinObserver(CFNotificationCenterRef center, void *observer,
                                        CFStringRef name, const void *object,
                                        CFDictionaryRef userInfo) {
-    gEffectsAt = 0;
+    BGOInvalidateEffectsCache();
     dispatch_async(dispatch_get_main_queue(), ^{ ReconcileCapsules(); });
 }
 
@@ -396,7 +368,7 @@ static void CommonHook(id self, SEL _cmd, IMP orig) {
     UIView *view = (__bridge UIView *)self;
     @try {
         if (IsBatteryCapsule(view)) {
-            if (EffectsOn()) AttachGlass(view);
+            if (BGOEffectsOn()) AttachGlass(view);
             else DetachGlass(view);
         }
     }
@@ -451,9 +423,7 @@ static void InstallHooks(int attempt) {
     }
 }
 
-__attribute__((constructor)) static void QPBatteryGlassInit(void) {
-    @try {
-        dispatch_async(dispatch_get_main_queue(), ^{
+void BGOQPBatteryGlassInit(void) {
             @try {
                 CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,
                     PrefsChangedDarwinObserver, CFSTR("com.mtac.vitreux/preferences.changed"), NULL,
@@ -465,6 +435,4 @@ __attribute__((constructor)) static void QPBatteryGlassInit(void) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)),
                                dispatch_get_main_queue(), ^{ ReconcileCapsules(); });
             } @catch (id e) {}
-        });
-    } @catch (id e) {}
 }

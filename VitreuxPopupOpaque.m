@@ -11,6 +11,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #include <CoreFoundation/CoreFoundation.h>
+#import "BatteryGlassShared.h"
 
 // 目标弹窗 rootVC 类指针。首次用到时解析并缓存；类若在进程启动后才加载，解析前为 NULL，
 // 后续调用会继续重试，直到拿到指针，热路径走指针比较，避免沿继承链反复分配
@@ -29,25 +30,6 @@ static Class PopupRootClass(void) {
     return g_popupRootClass;
 }
 
-// 偏好值短时缓存：didMoveToWindow 这类高频回调不每帧重读 CFPreferences；
-// 开关切换后最多 0.5s 生效。
-static BOOL gEffectsCached = NO;
-static CFAbsoluteTime gEffectsAt = 0;
-static BOOL EffectsOn(void) {
-    @try {
-        CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-        if (now - gEffectsAt < 0.5) return gEffectsCached;
-        CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR("quickActionEffects"),
-                                                       CFSTR("com.mtac.vitreux"));
-        gEffectsCached = NO;
-        if (v && CFGetTypeID(v) == CFBooleanGetTypeID()) {
-            gEffectsCached = CFBooleanGetValue((CFBooleanRef)v);
-        }
-        if (v) CFRelease(v);
-        gEffectsAt = now;
-        return gEffectsCached;
-    } @catch (id) { gEffectsAt = CFAbsoluteTimeGetCurrent(); return NO; } // 异常也负缓存 0.5s
-}
 
 static BOOL IsPopupRoot(UIViewController *rvc) {
     Class target = PopupRootClass();
@@ -81,30 +63,13 @@ static void FixPopupTree(UIView *v) {
 static void ScanPopups(void);
 static BOOL MarkPopupWindow(UIWindow *w);
 
-static NSArray<UIWindow *> *AllWindows(void) {
-    NSMutableArray *a = [NSMutableArray array];
-    NSMutableSet *seen = [NSMutableSet set];
-    @try {
-        for (id scene in [UIApplication sharedApplication].connectedScenes) {
-            if ([scene respondsToSelector:@selector(windows)]) {
-                for (UIWindow *w in [scene performSelector:@selector(windows)]) {
-                    if (w && ![seen containsObject:w]) { [seen addObject:w]; [a addObject:w]; }
-                }
-            }
-        }
-        for (UIWindow *w in [UIApplication sharedApplication].windows) {
-            if (w && ![seen containsObject:w]) { [seen addObject:w]; [a addObject:w]; }
-        }
-    } @catch (id) {}
-    return a;
-}
 
 // 一次性兜底扫描：didMoveToWindow 事件 hook 已在弹窗进层级时即时纠正；此处仅覆盖
 // 弹窗根控制器晚加载，三拍有限重试，不挂常驻轮询。
 static void ScanPopups(void) {
-    if (!EffectsOn()) return;
+    if (!BGOEffectsOn()) return;
     @try {
-        for (UIWindow *w in AllWindows()) {
+        for (UIWindow *w in BGOAllWindows()) {
             if (w && MarkPopupWindow(w)) FixPopupTree(w);
         }
     } @catch (id) {}
@@ -132,7 +97,7 @@ static void H_didMove(id self, SEL _cmd) {
     if (g_o_didMove) ((void (*)(id, SEL))g_o_didMove)(self, _cmd);
     @try {
         // 生效闸与兜底扫描保持一致：关闭态本体本就实心，挂载瞬间也不介入。
-        if (!EffectsOn()) return;
+        if (!BGOEffectsOn()) return;
         UIWindow *w = [self window];
         if (!w) return;
         BOOL known = objc_getAssociatedObject(w, kPopupRootVCKey) == (id)w.rootViewController &&
@@ -143,9 +108,7 @@ static void H_didMove(id self, SEL _cmd) {
     } @catch (id) {}
 }
 
-__attribute__((constructor)) static void PopupOpaqueInit(void) {
-    @try {
-        dispatch_async(dispatch_get_main_queue(), ^{
+void BGOPopupOpaqueInit(void) {
             @try {
                 if (!g_installed) { // 防重复注入时 g_o_didMove 指向自身无限递归
                     Class viewCls = objc_getClass("UIView");
@@ -163,6 +126,4 @@ __attribute__((constructor)) static void PopupOpaqueInit(void) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)),
                                dispatch_get_main_queue(), ^{ ScanPopups(); });
             } @catch (id) {}
-        });
-    } @catch (id) {}
 }

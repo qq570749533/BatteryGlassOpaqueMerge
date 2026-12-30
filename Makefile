@@ -6,7 +6,7 @@ THEOS ?= $(HOME)/theos
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = BatteryGlassOpaqueMerge
-BatteryGlassOpaqueMerge_FILES = QPBatteryGlass.m VitreuxPopupOpaque.m
+BatteryGlassOpaqueMerge_FILES = BatteryGlassShared.m QPBatteryGlass.m VitreuxPopupOpaque.m
 BatteryGlassOpaqueMerge_CFLAGS = -fno-objc-arc -fno-stack-protector -Wno-deprecated-declarations -Os
 BatteryGlassOpaqueMerge_LDFLAGS = -install_name @loader_path/.jbroot/Library/MobileSubstrate/DynamicLibraries/BatteryGlassOpaqueMerge.dylib -dead_strip -Wl,-no_data_const
 
