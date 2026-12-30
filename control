@@ -1,0 +1,13 @@
+Package: com.sini921.quickpowerbutton
+Name: QuickPowerButton(roothide)
+Description: 电池胶囊液态玻璃，原生弹窗
+Section: 越狱插件
+Author: SINI
+Maintainer: SINI
+Architecture: iphoneos-arm64e
+Version: 0.0.1-41
+Depends: mobilesubstrate (>= 0.9.5000), firmware (>= 15.0)
+Conflicts: com.sini.quickpowerbutton, com.sini.qpbatteryglass, com.sini.vitreuxpopupopaque, com.sini.vitpopupglass, com.sini.liquidglassmerge
+Replaces: com.sini.quickpowerbutton, com.sini.qpbatteryglass, com.sini.vitreuxpopupopaque, com.sini.vitpopupglass, com.sini.liquidglassmerge
+Icon: https://sini921.github.io/repo/sileodepiction/icon/quickpowerbutton.png
+Sileodepiction: https://sini921.github.io/repo/sileodepiction/quickpowerbutton/js.json

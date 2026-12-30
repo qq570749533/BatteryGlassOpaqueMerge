@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+
+BUN="/var/jb/Library/Application Support/QuickPowerButton/defaults"
+[ -d "$BUN" ] || BUN="/Library/Application Support/QuickPowerButton/defaults"
+
+SUITE="com.sini921.quickpowerbutton.plist"
+
+for dir in /var/mobile/Library/Preferences /var/jb/var/mobile/Library/Preferences; do
+    [ -d "$dir" ] || continue
+    src="$BUN/$SUITE"
+    [ -f "$src" ] || continue
+    dst="$dir/$SUITE"
+    cat "$src" > "$dst"
+    chown mobile:mobile "$dst" 2>/dev/null || true
+    chmod 644 "$dst"
+    rm -f "$dst.bak-qpb" 2>/dev/null || true
+done
+
+killall -9 cfprefsd 2>/dev/null || true
+exit 0
